@@ -13,8 +13,19 @@ const defaultUploadsDir = path.join(__dirname, 'public', 'uploads');
 const isVercel = Boolean(process.env.VERCEL);
 const uploadsDir = isVercel ? path.join(os.tmpdir(), 'uploads') : defaultUploadsDir;
 const ADMIN_PASSWORD = 'aNaStAs!s666';
-const useSupabaseStorage = Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
+
+const SUPABASE_URL = process.env.SUPABASE_URL;
+const SUPABASE_SERVICE_ROLE_KEY =
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||
+  process.env.SUPABASE_SERVICE_ROLE ||
+  process.env.SUPABASE_SERVICE_KEY;
 const SUPABASE_BUCKET = process.env.SUPABASE_BUCKET || 'uploads';
+const databaseUrl =
+  process.env.DATABASE_URL ||
+  process.env.SUPABASE_DB_URL ||
+  process.env.PG_CONNECTION_STRING ||
+  process.env.PG_URI;
+const useSupabaseStorage = Boolean(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY);
 
 if (isVercel && !useSupabaseStorage) {
   console.warn('Запущено на Vercel без Supabase storage: файлы будут сохраняться во временной папке /tmp и не сохранятся надолго.');
@@ -43,12 +54,25 @@ const upload = multer({
   limits: { fileSize: 5 * 1024 * 1024 }
 });
 
-const supabase = useSupabaseStorage ? createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY) : null;
+const supabase = useSupabaseStorage ? createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY) : null;
 
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL || 'postgresql://postgres.rjjxqyetbupjngrnphbe:frG228317(tu@aws-0-eu-west-3.pooler.supabase.com:6543/postgres',
+const poolOptions = {
   ssl: { rejectUnauthorized: false }
-});
+};
+
+if (databaseUrl) {
+  poolOptions.connectionString = databaseUrl;
+}
+
+const pool = new Pool(poolOptions);
+
+if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+  console.warn('Supabase storage credentials не полностью заданы: SUPABASE_URL или SUPABASE_SERVICE_ROLE_KEY отсутствует. Загрузка файлов в Supabase не будет работать.');
+}
+
+if (!databaseUrl) {
+  console.warn('DATABASE_URL не установлен. Pool будет использовать стандартные переменные PG_* при их наличии.');
+}
 
 function makeSafeFileName(filename) {
   return filename.replace(/\s+/g, '_').replace(/[^a-zA-Z0-9_.-]/g, '');
