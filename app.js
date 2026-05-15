@@ -8,7 +8,7 @@ const cookieParser = require('cookie-parser');
 const { createClient } = require('@supabase/supabase-js');
 
 const app = express();
-const dataDir = path.join(__dirname, 'data');
+let dataDir = path.join(__dirname, 'data');
 const defaultUploadsDir = path.join(__dirname, 'public', 'uploads');
 const isVercel = Boolean(process.env.VERCEL);
 const uploadsDir = isVercel ? path.join(os.tmpdir(), 'uploads') : defaultUploadsDir;
@@ -31,8 +31,20 @@ if (isVercel && !useSupabaseStorage) {
   console.warn('Запущено на Vercel без Supabase storage: файлы будут сохраняться во временной папке /tmp и не сохранятся надолго.');
 }
 
-if (!fs.existsSync(dataDir)) {
-  fs.mkdirSync(dataDir, { recursive: true });
+try {
+  if (!fs.existsSync(dataDir)) {
+    fs.mkdirSync(dataDir, { recursive: true });
+  }
+} catch (err) {
+  // В serverless (Vercel) файловая система /var/task может быть только для чтения.
+  // В этом случае используем временную папку и продолжаем работу.
+  console.warn('Не удалось создать dataDir в проекте, переключаю на временную папку:', err.message);
+  dataDir = path.join(os.tmpdir(), 'maisternya-data');
+  try {
+    if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+  } catch (e) {
+    console.error('Не удалось создать временный dataDir:', e);
+  }
 }
 
 if (!fs.existsSync(uploadsDir)) {
@@ -56,15 +68,33 @@ const upload = multer({
 
 const supabase = useSupabaseStorage ? createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY) : null;
 
-const poolOptions = {
-  ssl: { rejectUnauthorized: false }
-};
+const errorLogPath = path.join(os.tmpdir(), 'maisternya-error.log');
 
+function appendErrorLog(errOrMessage) {
+  try {
+    const ts = new Date().toISOString();
+    const text = typeof errOrMessage === 'string' ? errOrMessage : (errOrMessage && errOrMessage.stack) ? errOrMessage.stack : JSON.stringify(errOrMessage);
+    fs.appendFileSync(errorLogPath, `[${ts}] ${text}\n\n`);
+  } catch (e) {
+    // best-effort logging — если и это не сработало, выводим в консоль
+    console.error('Не удалось записать в файл лога:', e);
+  }
+}
+
+const poolOptions = {};
 if (databaseUrl) {
   poolOptions.connectionString = databaseUrl;
 }
 
-const pool = new Pool(poolOptions);
+// Если подключаемся к удалённой БД (например Supabase на Vercel), включаем SSL без проверки сертификата
+if (process.env.NODE_ENV === 'production' || databaseUrl) {
+  poolOptions.ssl = { rejectUnauthorized: false };
+}
+
+// Reuse pool across lambda invocations to avoid exhausting connections
+const globalAny = global;
+const pool = globalAny.__PG_POOL || new Pool(poolOptions);
+globalAny.__PG_POOL = pool;
 
 if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
   console.warn('Supabase storage credentials не полностью заданы: SUPABASE_URL или SUPABASE_SERVICE_ROLE_KEY отсутствует. Загрузка файлов в Supabase не будет работать.');
@@ -119,15 +149,45 @@ async function getStoredImagePath(file, imageUrl) {
 
 pool.on('connect', () => {
   console.log('PostgreSQL база данных подключена');
+  global.__DB_READY = true;
 });
 
 pool.on('error', (err) => {
-  console.error('Ошибка подключения к PostgreSQL:', err);
-  process.exit(1);
+  console.error('Ошибка подключения к PostgreSQL (pool):', err);
+  // Не завершать процесс — помечаем, что БД не готова и будем возвращать 503
+  global.__DB_READY = false;
+  appendErrorLog(err);
 });
+
+async function ensureDbConnected(maxAttempts = 6, baseDelayMs = 1000) {
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      await pool.query('SELECT 1');
+      console.log('Успешное соединение с БД (проверка SELECT 1)');
+      global.__DB_READY = true;
+      return true;
+    } catch (err) {
+      const waitMs = baseDelayMs * Math.pow(2, attempt - 1);
+      console.error(`Попытка ${attempt} подключения к БД не удалась: ${err.message}. Повтор через ${waitMs}ms`);
+      appendErrorLog(err);
+      if (attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, waitMs));
+      }
+    }
+  }
+  console.error('Не удалось подключиться к БД после нескольких попыток.');
+  appendErrorLog('Не удалось подключиться к БД после нескольких попыток.');
+  global.__DB_READY = false;
+  return false;
+}
 
 async function initializeDatabase() {
   try {
+    const connected = await ensureDbConnected(6, 1000);
+    if (!connected) {
+      // Если соединение не удалось — прекращаем и оставляем флаг db_ready=false
+      return;
+    }
     await pool.query(`
       CREATE TABLE IF NOT EXISTS applications (
         id SERIAL PRIMARY KEY,
@@ -226,9 +286,12 @@ async function initializeDatabase() {
     `);
 
     console.log('База данных инициализирована');
+    global.__DB_READY = true;
   } catch (err) {
     console.error('Ошибка инициализации базы данных:', err);
-    process.exit(1);
+    // Не завершать процесс на serverless / Vercel — помечаем, что БД не готова
+    global.__DB_READY = false;
+    appendErrorLog(err);
   }
 }
 
@@ -239,6 +302,29 @@ app.use('/uploads', express.static(uploadsDir));
 app.use(express.static(path.join(__dirname, 'public')));
 app.use(express.urlencoded({ extended: true }));
 app.use(express.json());
+
+// Middleware: если БД ещё не готова, возвращаем 503 для API-запросов (кроме /api/health)
+app.use('/api', (req, res, next) => {
+  if (req.path === '/health' || req.path === '/ping') return next();
+  if (global.__DB_READY === false) {
+    return res.status(503).json({ success: false, error: 'Сервис временно недоступен: база данных не готова.' });
+  }
+  return next();
+});
+
+// Health endpoint: проверяем состояние БД
+app.get('/api/health', async (req, res) => {
+  const ready = Boolean(global.__DB_READY);
+  if (!ready) return res.json({ success: true, dbReady: false });
+  try {
+    await pool.query('SELECT 1');
+    return res.json({ success: true, dbReady: true });
+  } catch (err) {
+    console.error('Health check failed:', err);
+    global.__DB_READY = false;
+    return res.status(503).json({ success: true, dbReady: false });
+  }
+});
 
 const checkAdminAuth = (req, res, next) => {
   if (req.signedCookies && req.signedCookies.adminAuth === '1') {
