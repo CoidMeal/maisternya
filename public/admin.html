@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Админ-панель | Maisternya Kaltyginih</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="loginModal" class="login-modal">
+    <div class="login-form-container">
+      <h2>Вход в админ-панель</h2>
+      <form id="loginForm">
+        <label>
+          Пароль
+          <input type="password" id="passwordInput" required placeholder="Введите пароль" />
+        </label>
+        <button type="submit">Войти</button>
+        <div id="loginError" class="result error" style="display: none;"></div>
+      </form>
+      <p class="back-link"><a href="/">← Вернуться на сайт</a></p>
+    </div>
+  </div>
+
+  <main class="container admin-container" id="adminPanel" style="display: none;">
+    <header class="admin-header">
+      <div>
+        <h1>Maisternya Kaltyginih — админ-панель</h1>
+        <p>Управление заявками, товарами и статьями.</p>
+      </div>
+      <button id="logoutButton" class="link-button">Выход</button>
+    </header>
+
+    <div class="admin-nav">
+      <button data-section="applications" class="active">Заявки</button>
+      <button data-section="products">Магазин</button>
+      <button data-section="articles">Блог</button>
+    </div>
+
+    <section id="applications" class="admin-section active">
+      <h2>Заявки</h2>
+      <div id="applicationsList" class="admin-list"></div>
+    </section>
+
+    <section id="products" class="admin-section">
+      <h2>Товары для магазина</h2>
+      <form id="productForm" class="admin-form" enctype="multipart/form-data">
+        <label>
+          Название товара
+          <input type="text" name="title" required placeholder="Название изделия" />
+        </label>
+        <label>
+          Цена
+          <input type="text" name="price" placeholder="1000 руб." />
+        </label>
+        <label>
+          Описание
+          <textarea name="description" rows="4" placeholder="Описание товара"></textarea>
+        </label>
+        <label>
+          Фото товара
+          <input type="file" name="image" accept="image/*" />
+        </label>
+        <p class="form-note">Если Supabase Storage настроен, загрузите файл. Иначе вставьте внешний URL изображения.</p>
+        <label>
+          URL изображения
+          <input type="url" name="imageUrl" placeholder="https://example.com/image.jpg" />
+        </label>
+        <label class="checkbox-label">
+          <input type="checkbox" name="visible" checked /> Показывать в магазине
+        </label>
+        <button type="submit">Добавить товар</button>
+        <div id="productMessage" class="result"></div>
+      </form>
+      <div id="productAdminList" class="admin-list"></div>
+    </section>
+
+    <section id="articles" class="admin-section">
+      <h2>Статьи для блога</h2>
+      <form id="articleForm" class="admin-form" enctype="multipart/form-data">
+        <label>
+          Заголовок статьи
+          <input type="text" name="title" required placeholder="Название статьи" />
+        </label>
+        <label>
+          Текст статьи
+          <textarea name="content" rows="6" placeholder="Текст статьи"></textarea>
+        </label>
+        <label>
+          Картинка статьи
+          <input type="file" name="image" accept="image/*" />
+        </label>
+        <p class="form-note">Если Supabase Storage настроен, загрузите файл. Иначе вставьте внешний URL изображения.</p>
+        <label>
+          URL изображения
+          <input type="url" name="imageUrl" placeholder="https://example.com/article.jpg" />
+        </label>
+        <button type="submit">Добавить статью</button>
+        <div id="articleMessage" class="result"></div>
+      </form>
+      <div id="articleAdminList" class="admin-list"></div>
+    </section>
+  </main>
+
+  <style>
+    .login-modal {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    }
+
+    .login-form-container {
+      background: #ffffff;
+      border-radius: 24px;
+      padding: 32px;
+      box-shadow: 0 20px 60px rgba(50, 50, 93, 0.15);
+      max-width: 380px;
+      width: 100%;
+    }
+
+    .login-form-container h2 {
+      margin-top: 0;
+      margin-bottom: 24px;
+      text-align: center;
+    }
+
+    .login-form-container form {
+      display: grid;
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+
+    .back-link {
+      text-align: center;
+      margin: 0;
+      font-size: 0.9rem;
+    }
+
+    .back-link a {
+      color: #667eea;
+      text-decoration: none;
+    }
+
+    .back-link a:hover {
+      text-decoration: underline;
+    }
+  </style>
+
+  <script>
+    const loginModal = document.getElementById('loginModal');
+    const adminPanel = document.getElementById('adminPanel');
+    const loginForm = document.getElementById('loginForm');
+    const passwordInput = document.getElementById('passwordInput');
+    const loginError = document.getElementById('loginError');
+    const logoutButton = document.getElementById('logoutButton');
+    const navButtons = document.querySelectorAll('.admin-nav button');
+    const sections = document.querySelectorAll('.admin-section');
+    const applicationsList = document.getElementById('applicationsList');
+    const productAdminList = document.getElementById('productAdminList');
+    const articleAdminList = document.getElementById('articleAdminList');
+
+    loginForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      loginError.style.display = 'none';
+      loginError.textContent = '';
+
+      const password = passwordInput.value;
+
+      try {
+        const response = await fetch('/api/admin/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password })
+        });
+
+        const data = await response.json();
+        if (data.success) {
+          loginModal.style.display = 'none';
+          adminPanel.style.display = 'block';
+          loadApplications();
+          loadProducts();
+          loadArticles();
+        } else {
+          loginError.textContent = data.error || 'Ошибка входа.';
+          loginError.style.display = 'block';
+          passwordInput.value = '';
+        }
+      } catch (error) {
+        console.error(error);
+        loginError.textContent = 'Ошибка соединения.';
+        loginError.style.display = 'block';
+      }
+    });
+
+    logoutButton.addEventListener('click', async () => {
+      await fetch('/api/admin/logout', { method: 'POST' });
+      window.location.href = '/';
+    });
+
+    navButtons.forEach((button) => {
+      button.addEventListener('click', () => {
+        navButtons.forEach((btn) => btn.classList.remove('active'));
+        button.classList.add('active');
+        const section = button.dataset.section;
+        sections.forEach((panel) => {
+          panel.classList.toggle('active', panel.id === section);
+        });
+      });
+    });
+
+    async function loadApplications() {
+      const response = await fetch('/api/applications');
+      const data = await response.json();
+      if (!data.success) {
+        applicationsList.innerHTML = '<p>Не удалось загрузить заявки.</p>';
+        return;
+      }
+
+      applicationsList.innerHTML = data.applications.map(app => `
+        <article class="admin-card">
+          <div class="admin-card-header">
+            <div>
+              <strong>${app.request_type === 'product' ? 'Заявка на продукт' : 'Заявка на мастер-класс'}</strong>
+              <span>${new Date(app.submitted_at).toLocaleString('ru-RU')}</span>
+            </div>
+            <button class="small-button delete-button" data-id="${app.id}">Удалить</button>
+          </div>
+          <p><strong>Тип контакта:</strong> ${app.contact_type === 'phone' ? 'Телефон' : app.contact_type === 'instagram' ? 'Instagram' : 'Telegram'}</p>
+          <p><strong>Контакт:</strong> ${app.contact_value}</p>
+          ${app.request_type === 'masterclass' ? `
+            <p><strong>Кол-во человек:</strong> ${app.people_count}</p>
+            <p><strong>Дата:</strong> ${app.date}</p>
+          ` : `
+            <p><strong>Товар:</strong> ${app.product_title || 'Не указан'}</p>
+          `}
+          <p><strong>Дополнительно:</strong> ${app.message || '—'}</p>
+          <label>
+            Заметка для себя
+            <textarea data-note-id="${app.id}" rows="3">${app.note || ''}</textarea>
+          </label>
+          <button class="small-button save-note" data-id="${app.id}">Сохранить заметку</button>
+        </article>
+      `).join('');
+
+      applicationsList.querySelectorAll('.delete-button').forEach((button) => {
+        button.addEventListener('click', async () => {
+          if (!confirm('Удалить эту заявку?')) return;
+          const id = button.dataset.id;
+          await fetch(`/api/applications/${id}`, { method: 'DELETE' });
+          loadApplications();
+        });
+      });
+
+      applicationsList.querySelectorAll('.save-note').forEach((button) => {
+        button.addEventListener('click', async () => {
+          const id = button.dataset.id;
+          const textarea = applicationsList.querySelector(`textarea[data-note-id="${id}"]`);
+          await fetch(`/api/applications/${id}/note`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ note: textarea.value })
+          });
+          button.textContent = 'Сохранено';
+          setTimeout(() => button.textContent = 'Сохранить заметку', 1500);
+        });
+      });
+    }
+
+    async function loadProducts() {
+      const response = await fetch('/api/admin/products');
+      const data = await response.json();
+      if (!data.success) {
+        productAdminList.innerHTML = '<p>Не удалось загрузить товары.</p>';
+        return;
+      }
+
+      productAdminList.innerHTML = data.products.map(product => `
+        <article class="admin-card product-card">
+          <div class="admin-card-header">
+            <div>
+              <strong>${product.title}</strong>
+              <span>${product.price || 'Цена не указана'}</span>
+            </div>
+            <div>
+              <button class="small-button delete-button" data-id="${product.id}">Удалить</button>
+            </div>
+          </div>
+          ${product.image_path ? `<img class="admin-thumb" src="${product.image_path}" alt="${product.title}" />` : ''}
+          <p>${product.description || 'Описание не указано'}</p>
+          <label class="checkbox-label admin-visibility">
+            <input type="checkbox" data-visible-id="${product.id}" ${product.visible ? 'checked' : ''} /> Видимый товар
+          </label>
+        </article>
+      `).join('');
+
+      productAdminList.querySelectorAll('.delete-button').forEach((button) => {
+        button.addEventListener('click', async () => {
+          if (!confirm('Удалить этот товар?')) return;
+          const id = button.dataset.id;
+          await fetch(`/api/products/${id}`, { method: 'DELETE' });
+          loadProducts();
+        });
+      });
+
+      productAdminList.querySelectorAll('input[data-visible-id]').forEach((checkbox) => {
+        checkbox.addEventListener('change', async () => {
+          const id = checkbox.dataset.visibleId;
+          await fetch(`/api/products/${id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ visible: checkbox.checked ? 'on' : 'off' })
+          });
+        });
+      });
+    }
+
+    async function loadArticles() {
+      const response = await fetch('/api/admin/articles');
+      const data = await response.json();
+      if (!data.success) {
+        articleAdminList.innerHTML = '<p>Не удалось загрузить статьи.</p>';
+        return;
+      }
+
+      articleAdminList.innerHTML = data.articles.map(article => `
+        <article class="admin-card article-card">
+          <div class="admin-card-header">
+            <div>
+              <strong>${article.title}</strong>
+              <span>${new Date(article.published_at).toLocaleString('ru-RU')}</span>
+            </div>
+            <button class="small-button delete-button" data-id="${article.id}">Удалить</button>
+          </div>
+          ${article.image_path ? `<img class="admin-thumb" src="${article.image_path}" alt="${article.title}" />` : ''}
+          <p>${article.content ? article.content.slice(0, 220) + (article.content.length > 220 ? '...' : '') : 'Текст не указан'}</p>
+        </article>
+      `).join('');
+
+      articleAdminList.querySelectorAll('.delete-button').forEach((button) => {
+        button.addEventListener('click', async () => {
+          if (!confirm('Удалить эту статью?')) return;
+          const id = button.dataset.id;
+          await fetch(`/api/articles/${id}`, { method: 'DELETE' });
+          loadArticles();
+        });
+      });
+    }
+
+    document.getElementById('productForm').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const formData = new FormData(event.target);
+      const result = await fetch('/api/products', { method: 'POST', body: formData });
+      const data = await result.json();
+      const message = document.getElementById('productMessage');
+      if (data.success) {
+        message.textContent = 'Товар добавлен.';
+        message.className = 'result success';
+        event.target.reset();
+        loadProducts();
+      } else {
+        message.textContent = data.error || 'Ошибка при добавлении товара.';
+        message.className = 'result error';
+      }
+    });
+
+    document.getElementById('articleForm').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const formData = new FormData(event.target);
+      const result = await fetch('/api/articles', { method: 'POST', body: formData });
+      const data = await result.json();
+      const message = document.getElementById('articleMessage');
+      if (data.success) {
+        message.textContent = 'Статья добавлена.';
+        message.className = 'result success';
+        event.target.reset();
+        loadArticles();
+      } else {
+        message.textContent = data.error || 'Ошибка при добавлении статьи.';
+        message.className = 'result error';
+      }
+    });
+  </script>
+</body>
+</html>

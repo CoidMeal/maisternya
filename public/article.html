@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Статья | Maisternya Kaltyginih</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="logo">Maisternya Kaltyginih</div>
+    <nav class="site-nav">
+      <a class="tab-button active" href="/">Главная</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <article class="card article-full">
+      <div class="card-body">
+        <h1 id="articleTitle">Загрузка...</h1>
+        <p id="articleDate" class="post-date"></p>
+        <img id="articleImage" src="" alt="" style="display:none; margin-top: 20px; border-radius: 18px; width:100%; object-fit:cover;" />
+        <div id="articleContent" style="margin-top: 24px; white-space: pre-wrap; line-height: 1.8;"></div>
+        <a href="/" class="link-button" style="margin-top: 20px; display: inline-block;">← Вернуться</a>
+      </div>
+    </article>
+  </main>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const articleId = params.get('id');
+
+    const titleEl = document.getElementById('articleTitle');
+    const dateEl = document.getElementById('articleDate');
+    const imageEl = document.getElementById('articleImage');
+    const contentEl = document.getElementById('articleContent');
+
+    if (!articleId) {
+      titleEl.textContent = 'Статья не найдена';
+      contentEl.textContent = 'Неверный идентификатор статьи.';
+    } else {
+      fetch(`/api/articles/${articleId}`)
+        .then(res => res.json())
+        .then(data => {
+          if (!data.success) {
+            titleEl.textContent = 'Статья не найдена';
+            contentEl.textContent = data.error || 'Не удалось загрузить статью.';
+            return;
+          }
+          titleEl.textContent = data.article.title;
+          dateEl.textContent = new Date(data.article.published_at).toLocaleDateString('ru-RU');
+          if (data.article.image_path) {
+            imageEl.src = data.article.image_path;
+            imageEl.alt = data.article.title;
+            imageEl.style.display = 'block';
+          }
+          contentEl.textContent = data.article.content || 'Нет текста статьи.';
+        })
+        .catch(() => {
+          titleEl.textContent = 'Ошибка загрузки';
+          contentEl.textContent = 'Не удалось получить данные статьи. Попробуйте позже.';
+        });
+    }
+  </script>
+</body>
+</html>

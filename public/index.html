@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Maisternya Kaltyginih</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="logo">Maisternya Kaltyginih</div>
+    <nav class="site-nav">
+      <button data-tab="home" class="tab-button active">Главная</button>
+      <button data-tab="shop" class="tab-button">Магазин</button>
+      <button data-tab="blog" class="tab-button">Блог</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <section id="home" class="page-section active">
+      <h1>Оставьте заявку</h1>
+      <p>Вы можете написать нам в соцсетях или заполнить форму — мы свяжемся с вами в ближайшее время.</p>
+
+      <div class="social-block">
+        <a href="https://www.instagram.com/maisternya_kaltyginih/" target="_blank" rel="noopener" class="contact-link instagram">
+          <span class="icon">📸</span>
+          Писать нам в Instagram
+        </a>
+        <a href="https://t.me/maisternya_kaltyginih" target="_blank" rel="noopener" class="contact-link telegram">
+          <span class="icon">✈️</span>
+          Писать нам в Telegram
+        </a>
+      </div>
+
+      <form id="applicationForm" class="main-form">
+        <fieldset class="form-section">
+          <p class="form-note">Телефон обязателен для оставления заявки, чтобы мы могли быстро связаться с вами.</p>
+          <label>
+            Телефон для связи
+            <input type="tel" id="contactPhoneInput" name="phone" placeholder="+7 999 123-45-67" required />
+          </label>
+          <label>
+            Комментарий к заявке
+            <textarea name="message" rows="4" placeholder="Опишите, что вы хотите, и укажите особенности"></textarea>
+          </label>
+        </fieldset>
+
+        <input type="hidden" name="contactType" id="contactType" value="phone" />
+        <input type="hidden" name="contactValue" id="contactValue" value="" />
+
+        <label>
+          Количество человек
+          <input type="number" name="peopleCount" min="1" value="1" required />
+        </label>
+
+        <label>
+          Дата мастер-класса
+          <input type="date" name="date" required />
+        </label>
+
+        <input type="hidden" name="requestType" value="masterclass" />
+        <button type="submit">Отправить заявку</button>
+      </form>
+
+      <div id="result" class="result"></div>
+    </section>
+
+    <section id="shop" class="page-section">
+      <h1>Магазин изделий</h1>
+      <p>Выберите красивый товар и оставьте заявку — она сохранится в админ-панели рядом с мастер-классами.</p>
+      <div id="productsGrid" class="cards-grid"></div>
+      <div id="shopMessage" class="result"></div>
+    </section>
+
+    <section id="blog" class="page-section">
+      <h1>Блог</h1>
+      <p>Читайте наши статьи о творчестве и курсах.</p>
+      <div id="articlesList" class="cards-grid"></div>
+      <div id="blogMessage" class="result"></div>
+    </section>
+  </main>
+
+  <script>
+    const tabs = document.querySelectorAll('.tab-button');
+    const sections = document.querySelectorAll('.page-section');
+    const form = document.getElementById('applicationForm');
+    const resultContainer = document.getElementById('result');
+    const contactTypeField = document.getElementById('contactType');
+    const contactValueField = document.getElementById('contactValue');
+    const contactPhoneInput = document.getElementById('contactPhoneInput');
+
+    contactPhoneInput.addEventListener('input', () => {
+      const phoneValue = contactPhoneInput.value.trim();
+      contactTypeField.value = 'phone';
+      contactValueField.value = phoneValue;
+    });
+
+    tabs.forEach((tab) => {
+      tab.addEventListener('click', () => {
+        tabs.forEach((btn) => btn.classList.remove('active'));
+        tab.classList.add('active');
+        const target = tab.dataset.tab;
+        sections.forEach((section) => {
+          section.classList.toggle('active', section.id === target);
+        });
+        if (target === 'shop') loadProducts();
+        if (target === 'blog') loadArticles();
+      });
+    });
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      resultContainer.textContent = '';
+
+      const phoneValue = contactPhoneInput.value.trim();
+      if (!phoneValue) {
+        resultContainer.textContent = 'Укажите номер телефона.';
+        resultContainer.className = 'result error';
+        return;
+      }
+      contactTypeField.value = 'phone';
+      contactValueField.value = phoneValue;
+
+      const formData = new FormData(form);
+      const payload = Object.fromEntries(formData.entries());
+
+      try {
+        const response = await fetch('/api/apply', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+
+        const data = await response.json();
+        if (data.success) {
+          resultContainer.textContent = 'Заявка успешно отправлена! Мы свяжемся с вами в ближайшее время.';
+          resultContainer.className = 'result success';
+          form.reset();
+          contactTypeField.value = 'phone';
+          contactValueField.value = '';
+        } else {
+          resultContainer.textContent = data.error || 'Ошибка отправки заявки.';
+          resultContainer.className = 'result error';
+        }
+      } catch (error) {
+        console.error(error);
+        resultContainer.textContent = 'Ошибка соединения. Попробуйте позже.';
+        resultContainer.className = 'result error';
+      }
+    });
+
+    async function submitProductRequest(productId, phone, title) {
+      const response = await fetch('/api/apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contactType: 'phone',
+          contactValue: phone,
+          peopleCount: 1,
+          date: new Date().toISOString().split('T')[0],
+          requestType: 'product',
+          productId,
+          message: `Заказ товара: ${title}`
+        })
+      });
+
+      return response.json();
+    }
+
+    async function loadProducts() {
+      const response = await fetch('/api/products');
+      const data = await response.json();
+      const productsGrid = document.getElementById('productsGrid');
+      const shopMessage = document.getElementById('shopMessage');
+
+      if (!data.success || !Array.isArray(data.products)) {
+        productsGrid.innerHTML = '';
+        shopMessage.textContent = 'Не удалось загрузить товары.';
+        shopMessage.className = 'result error';
+        return;
+      }
+
+      shopMessage.textContent = '';
+      productsGrid.innerHTML = data.products.length
+        ? data.products.map(product => `
+          <article class="card">
+            ${product.image_path ? `<img src="${product.image_path}" alt="${product.title}" />` : ''}
+            <div class="card-body">
+              <h3>${product.title}</h3>
+              <p>${product.description || 'Описание скоро появится.'}</p>
+              <span class="price">${product.price || 'Цена уточняется'}</span>
+              <div class="product-action">
+                <button type="button" class="small-button request-toggle" data-product-id="${product.id}" data-product-title="${product.title}">Оставить заявку</button>
+                <div class="product-request-panel" id="product-panel-${product.id}" style="display:none; margin-top: 14px;">
+                  <input type="tel" class="product-phone" placeholder="Ваш телефон" />
+                  <button type="button" class="small-button submit-product-request" data-product-id="${product.id}" data-product-title="${product.title}">Отправить</button>
+                  <div class="product-request-result result" id="product-result-${product.id}"></div>
+                </div>
+              </div>
+            </div>
+          </article>
+        `).join('')
+        : '<p>Сейчас в магазине нет доступных товаров.</p>';
+
+      productsGrid.querySelectorAll('.request-toggle').forEach((button) => {
+        button.addEventListener('click', () => {
+          const id = button.dataset.productId;
+          const panel = document.getElementById(`product-panel-${id}`);
+          panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
+        });
+      });
+
+      productsGrid.querySelectorAll('.submit-product-request').forEach((button) => {
+        button.addEventListener('click', async () => {
+          const id = button.dataset.productId;
+          const title = button.dataset.productTitle;
+          const panel = document.getElementById(`product-panel-${id}`);
+          const phoneInput = panel.querySelector('.product-phone');
+          const result = panel.querySelector('.product-request-result');
+          const phone = phoneInput.value.trim();
+
+          if (!phone) {
+            result.textContent = 'Введите номер телефона.';
+            result.className = 'product-request-result result error';
+            return;
+          }
+
+          const data = await submitProductRequest(id, phone, title);
+          if (data.success) {
+            result.textContent = 'Заявка на товар отправлена. Мы свяжемся с вами.';
+            result.className = 'product-request-result result success';
+            phoneInput.value = '';
+          } else {
+            result.textContent = data.error || 'Ошибка отправки заявки.';
+            result.className = 'product-request-result result error';
+          }
+        });
+      });
+    }
+
+    async function loadArticles() {
+      const response = await fetch('/api/articles');
+      const data = await response.json();
+      const articlesList = document.getElementById('articlesList');
+      const blogMessage = document.getElementById('blogMessage');
+
+      if (!data.success || !Array.isArray(data.articles)) {
+        articlesList.innerHTML = '';
+        blogMessage.textContent = 'Не удалось загрузить статьи.';
+        blogMessage.className = 'result error';
+        return;
+      }
+
+      blogMessage.textContent = '';
+      articlesList.innerHTML = data.articles.length
+        ? data.articles.map(article => `
+          <article class="card">
+            <div class="card-body">
+              <h3><a href="/article.html?id=${article.id}">${article.title}</a></h3>
+              <span class="post-date">${new Date(article.published_at).toLocaleDateString('ru-RU')}</span>
+            </div>
+          </article>
+        `).join('')
+        : '<p>Пока нет опубликованных статей.</p>';
+    }
+  </script>
+</body>
+</html>
